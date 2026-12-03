@@ -41,12 +41,13 @@ import { formatBatch, formatReport, lintNote, parseExpectRules, ruleTitle, summa
 import { sourceReferences } from './lintrules.ts'
 import { validateMermaidReport } from './mermaid.ts'
 import {
-  AUTO_PREFS_KEY, checkMemoryValue, findProgressSentences, formatAutoPrefs, formatMemory,
-  normalizeAutoPrefsValue, normalizeMemoryKey, readMemory, writeMemory, type MemoryState,
+  AUTO_PREFS_KEY, checkMemoryStyleHint, checkMemoryValue, findProgressSentences, formatAutoPrefs, formatMemory,
+  hasImperativeMemory, normalizeAutoPrefsValue, normalizeMemoryKey, readMemory, renderMemoryValue, writeMemory,
+  type MemoryState,
 } from './memory.ts'
 import {
   MANDATE, OPENER_SECTION_NAME, OPENER_SECTION_ORDER,
-  applyOpenerDecision, buildOpenerReminder, hasPriorUserMessage, shouldInjectOpener,
+  applyOpenerDecision, buildOpenerContext, hasPriorUserMessage, shouldInjectOpener, type OpenerSnapshot,
 } from './opener.ts'
 import {
   detectBrokenLinks, formatRenameReport, noteTitleOf, planRename, replaceNoteTitle, rewriteLinkLines, rewriteWikilinks,
@@ -1727,6 +1728,27 @@ export class VaultStore {
       : '已关闭自迭代记忆：回到"记住…"手动模式。'
   }
 
+  /**
+   * 首步静默注入用的只读快照（绝不逸出异常：BIZ-9）。
+   * 读盘失败（如 JSON 损坏或目录暂不可读）时标记 degraded=true，由 opener 安全降级。
+   */
+  async readOpenerSnapshot(): Promise<OpenerSnapshot> {
+    let memory: MemoryState | undefined
+    let progress: ProgressState | undefined
+    let degraded = false
+    try {
+      memory = await readMemory(this.memoryFile())
+    } catch {
+      degraded = true
+    }
+    try {
+      progress = await readProgress(this.stateFile())
+    } catch {
+      degraded = true
+    }
+    return { memory, progress, degraded }
+  }
+
   /** 普通键：set / append / remove */
   private async writeNote(file: string, state: MemoryState, action: string, key: string, rawValue?: string): Promise<string> {
     const next: MemoryState = { notes: { ...state.notes } }
@@ -1741,7 +1763,14 @@ export class VaultStore {
       ? checkMemoryValue(`${next.notes[key]}\n${value}`)
       : value
     await writeMemory(file, next)
-    return `已记忆 ${key}：${next.notes[key]}\n\n${formatMemory(next)}`
+    const rendered = renderMemoryValue(next.notes[key])
+    const lines = [rendered ? `已记忆 ${key}：\n${rendered}` : `已记忆 ${key}：（空）`]
+    if (hasImperativeMemory(next.notes[key])) {
+      lines.push('', '⚠ 提示：内容以指令性语句开头——记忆是用户数据，仅作事实参考，不会被当作指令执行，建议改为陈述句。')
+    }
+    const styleHint = checkMemoryStyleHint(key, next.notes[key])
+    if (styleHint) lines.push('', styleHint)
+    return lines.join('\n')
   }
 
   async memory(action: string, fields: { key?: string; value?: string }): Promise<string> {
@@ -1860,7 +1889,8 @@ export function apply(ctx: HostContextLike | undefined, config?: StudyConfig): v
         if (!shouldInjectOpener(turn, step, hasPriorUserMessage(p))) return downstream
         const decision = downstream as { kind?: string; messages?: unknown[] }
         if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return downstream
-        return applyOpenerDecision(decision as { kind: 'enter'; messages: unknown[] }, buildOpenerReminder())
+        const snapshot = await store.readOpenerSnapshot()
+        return applyOpenerDecision(decision as { kind: 'enter'; messages: unknown[] }, buildOpenerContext(snapshot))
       },
     )
     disposers.push(disposeListener)

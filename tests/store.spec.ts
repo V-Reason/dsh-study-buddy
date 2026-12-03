@@ -81,14 +81,20 @@ describe('VaultStore 端到端', () => {
   test('memory 与 progress 相互独立：清空进度不影响记忆', async () => {
     const store = new VaultStore(layout())
 
-    // 记忆：set → get → append → remove → clear
+    // 记忆：set → get → append → remove → clear（set 只回显本次更新键，不回吐整份记忆墙）
     expect(await store.memory('get', {})).toBe('暂无记忆。')
     const set = await store.memory('set', { key: 'prefs', value: '讲解多用 C++ 例子' })
     expect(set).toContain('已记忆 prefs')
-    expect(set).toContain('记忆（1 条）')
+    expect(set).toContain('讲解多用 C++ 例子')
+    expect(set).not.toContain('记忆（1 条）')
+    // 密集分号写入：给出软提示但不拒绝写入
+    const packed = await store.memory('set', { key: 'prefs.压缩示例', value: '规则一；规则二；规则三；规则四' })
+    expect(packed).toContain('⚠ 记忆格式建议')
+    await store.memory('remove', { key: 'prefs.压缩示例' })
+
     await store.memory('set', { key: 'lastSummary', value: '讲了透视投影矩阵' })
     const full = await store.memory('get', {})
-    expect(full).toContain('上次小结：讲了透视投影矩阵')
+    expect(full).toContain('### 上次小结\n讲了透视投影矩阵')
     expect(full.indexOf('上次小结')).toBeLessThan(full.indexOf('prefs'))
     expect(await store.memory('get', { key: 'prefs' })).toBe('prefs：讲解多用 C++ 例子')
     expect(await store.memory('get', { key: '不存在' })).toContain('无此键')
@@ -101,7 +107,7 @@ describe('VaultStore 端到端', () => {
     await store.progress('set', { material: 'GAMES101 L04' })
     await store.progress('clear', {})
     expect(await store.progress('get', {})).toContain('（未开始）')
-    expect(await store.memory('get', {})).toContain('上次小结：讲了透视投影矩阵')
+    expect(await store.memory('get', {})).toContain('### 上次小结\n讲了透视投影矩阵')
 
     // remove / clear
     expect(await store.memory('remove', { key: 'prefs' })).toContain('已删除')

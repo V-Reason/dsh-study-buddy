@@ -24,8 +24,24 @@ export declare function readMemory(file: string): Promise<MemoryState>;
 export declare function writeMemory(file: string, state: MemoryState): Promise<void>;
 /** 校验并规范化记忆键名：trim 后非空、≤64 字符、不含控制字符、不是原型相关保留名 */
 export declare function normalizeMemoryKey(key: string): string;
+/** 是否以可疑指令性语句开头（SEC-5） */
+export declare function hasImperativeMemory(value: string): boolean;
 /** 校验记忆值：字符串且 ≤4000 字符 */
 export declare function checkMemoryValue(value: string): string;
+/** 判断记忆键是否属于仅操作 Vault 笔记时参考的偏好键 */
+export declare function isVaultPrefKey(key: string): boolean;
+/**
+ * 把单条记忆值渲染为干净的原生 Markdown：
+ * - 统一换行并去掉首尾空行；
+ * - 已具备 Markdown 结构（列表/标题/引用/代码围栏等）的值原样保留层级；
+ * - 纯多行无结构文本按行转为短条目列表，消除平铺缩进错乱。
+ */
+export declare function renderMemoryValue(value: string): string;
+/**
+ * 自迭代写入防退化软提示：检测 `prefs.*` 是否被压缩成密集分号长句或超长单行。
+ * 不拒绝写入（避免误伤用户手动记录），只在 `study_memory(set)` 返回时给出一行改写提示。
+ */
+export declare function checkMemoryStyleHint(key: string, value: string): string | null;
 export interface StaleProgressHit {
     key: string;
     snippet: string;
@@ -41,5 +57,19 @@ export declare function isControlKey(key: string): boolean;
 export declare function normalizeAutoPrefsValue(value: string): string;
 /** 格式化开关状态行（供 get 单键与 formatMemory 复用） */
 export declare function formatAutoPrefs(value: string | undefined): string;
-/** 格式化整份记忆：开关状态行置顶（如有），lastSummary 置顶为"上次小结"，其余键按名排序 */
+/** 格式化整份记忆（供 `study_memory(get)` 全量查看）：分层原生 Markdown，排除内部控制键与 updatedAt */
 export declare function formatMemory(state: MemoryState): string;
+export interface InjectionMemoryResult {
+    readonly markdown: string;
+    readonly expandedKeys: string[];
+    readonly foldedVaultKeys: string[];
+    readonly imperativeKeys: string[];
+    readonly autoPrefsOn: boolean;
+}
+/**
+ * 面向首步 `agent/pre-step` 静默注入的原生 Markdown 序列化：
+ * 1. 严格过滤 `_autoPrefs` 等 `_` 前缀控制键与 `updatedAt` 元数据；
+ * 2. 将 Vault/笔记类 `prefs.*` 键折叠为一行键名索引（仅在归档/操作笔记库时再按需读取）；
+ * 3. 保留结构化 Markdown 分节，无 JSON 转义噪声。
+ */
+export declare function formatMemoryForInjection(state: MemoryState): InjectionMemoryResult;

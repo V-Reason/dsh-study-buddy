@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import {
-  checkMemoryValue, findProgressSentences, formatAutoPrefs, formatMemory, normalizeAutoPrefsValue, normalizeMemoryKey,
-  readMemory, writeMemory,
+  checkMemoryStyleHint, checkMemoryValue, findProgressSentences, formatAutoPrefs, formatMemory,
+  formatMemoryForInjection, isVaultPrefKey, normalizeAutoPrefsValue, normalizeMemoryKey,
+  readMemory, renderMemoryValue, writeMemory,
 } from '../src/memory.ts'
 
 let dir: string
@@ -124,7 +125,8 @@ describe('memory', () => {
     expect(text.startsWith('自迭代记忆：开启')).toBe(true)
     expect(text).toContain('记忆（2 条）')
     expect(text).not.toContain('_autoPrefs：')
-    expect(text).toContain('上次小结：讲了投影矩阵')
+    expect(text).toContain('### 上次小结\n讲了投影矩阵')
+    expect(text).toContain('### prefs\nC++')
   })
 
   test('formatMemory switch-only memory is not "暂无记忆"', () => {
@@ -134,6 +136,46 @@ describe('memory', () => {
   test('formatMemory tolerates hand-edited invalid switch value', () => {
     const text = formatMemory({ notes: { _autoPrefs: 'yes-please' } })
     expect(text).toContain('异常值（yes-please）')
+  })
+
+  test('renderMemoryValue converts plain multiline text into clean Markdown list and preserves structured Markdown', () => {
+    expect(renderMemoryValue('第一条\r\n第二条\n')).toBe('- 第一条\n- 第二条')
+    const structured = '#### 复盘\n- 保留队友产出\n- 不跟随 git'
+    expect(renderMemoryValue(structured)).toBe(structured)
+    expect(renderMemoryValue('  单行偏好  ')).toBe('单行偏好')
+  })
+
+  test('formatMemoryForInjection filters metadata, renders native Markdown, and folds Vault keys', () => {
+    const result = formatMemoryForInjection({
+      updatedAt: '2026-11-20T13:59:51.976Z',
+      notes: {
+        _autoPrefs: 'on',
+        lastSummary: '完成了讲 5 重构',
+        'prefs.环境与资料': 'Unity 2022.3 LTS + URP 14\nShader 用 HLSL',
+        'prefs.笔记工具约束': 'note_write 先 dryRun',
+        'prefs.落盘风格': '旧笔记统一 move 到 _归档/',
+      },
+    })
+    expect(result.autoPrefsOn).toBe(true)
+    expect(result.expandedKeys).toEqual(['lastSummary', 'prefs.环境与资料'])
+    expect(result.foldedVaultKeys).toEqual(['prefs.笔记工具约束', 'prefs.落盘风格'])
+    expect(result.markdown).not.toContain('_autoPrefs')
+    expect(result.markdown).not.toContain('2026-11-20T13:59:51.976Z')
+    expect(result.markdown).not.toContain('\\n')
+    expect(result.markdown).toContain('### 上次小结\n完成了讲 5 重构')
+    expect(result.markdown).toContain('### prefs.环境与资料\n- Unity 2022.3 LTS + URP 14\n- Shader 用 HLSL')
+    expect(result.markdown).toContain('已折叠 2 条 Vault/笔记偏好（prefs.笔记工具约束、prefs.落盘风格）')
+    expect(result.markdown).not.toContain('note_write 先 dryRun')
+    expect(isVaultPrefKey('prefs.笔记规范')).toBe(true)
+    expect(isVaultPrefKey('prefs.环境与资料')).toBe(false)
+  })
+
+  test('checkMemoryStyleHint warns on semicolon-packed or overlong prefs lines without blocking clean Markdown', () => {
+    const packed = '规则一；规则二；规则三；规则四'
+    expect(checkMemoryStyleHint('prefs.讲解偏好', packed)).toContain('⚠ 记忆格式建议')
+    expect(checkMemoryStyleHint('prefs.讲解偏好', '甲'.repeat(270))).toContain('⚠ 记忆格式建议')
+    expect(checkMemoryStyleHint('prefs.讲解偏好', '- 规则一\n- 规则二\n- 规则三')).toBeNull()
+    expect(checkMemoryStyleHint('lastSummary', packed)).toBeNull()
   })
 
   test('findProgressSentences 命中"现学/正在学"类进度句，排除控制键与完成句', () => {

@@ -14,6 +14,7 @@
 import { type BlockLinks, type LinkKind } from './note.ts';
 import { type StudyConfig } from './config.ts';
 import { type HostContextLike } from './host.ts';
+import { type OpenerSnapshot } from './opener.ts';
 import { type NoteKind } from './search.ts';
 import { type ContactKind, type StudyIntent, type StudyModeOverride, type StudyScope } from './studyMode.ts';
 import { type VaultLayout } from './vault.ts';
@@ -290,6 +291,11 @@ export declare class VaultStore {
     private memoryGet;
     /** `_autoPrefs` 控制键：只接受 set / remove（不接受 append） */
     private setControlKey;
+    /**
+     * 首步静默注入用的只读快照（绝不逸出异常：BIZ-9）。
+     * 读盘失败（如 JSON 损坏或目录暂不可读）时标记 degraded=true，由 opener 安全降级。
+     */
+    readOpenerSnapshot(): Promise<OpenerSnapshot>;
     /** 普通键：set / append / remove */
     private writeNote;
     memory(action: string, fields: {

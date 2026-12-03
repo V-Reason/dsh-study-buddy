@@ -1,23 +1,27 @@
 /**
- * 开场门禁：会话首条消息强制定向读记忆。
+ * 开场上下文注入：新会话首步静默装载跨会话记忆与精简进度。
  *
  * 两层防线（独立可测的纯逻辑）：
- * 1. 系统提示段 `study:memory-mandate`（order -1，渲染在 persona 之前）；
- * 2. `agent/pre-step` 预步提醒——首次模型请求前把「先读记忆再办事」作为
- *    本步消息一并注入（来源是**生产者自有 kind**，持久化进会话日志，可追溯）。
+ * 1. 系统提示段 `study:memory-mandate`（order -1，渲染在 persona 之前）：声明上下文边界、
+ *    《笔记期望.md》按需读取策略与用户数据安全口径；
+ * 2. `agent/pre-step` 首步静默注入——首次模型请求前直接把清洗后的原生 Markdown 记忆与进度块
+ *    作为本步消息一并注入（来源是**生产者自有 kind**，持久化进会话日志，可追溯），
+ *    省去首轮工具往返并把 Vault 笔记规范隔离在归档场景之外。
  *
  * 纯文本/纯函数模块：不碰文件系统、不引入 @deepseek-ai 运行时依赖、
  * 不假设宿主类型（payload/decision 用最小结构形状），便于单元测试。
  * @module opener
  */
 import { type SessionLike } from './host.ts';
+import { type MemoryState } from './memory.ts';
+import type { ProgressState } from './state.ts';
 /** 系统提示段名（按 system-prompt 的「category:slug」惯例） */
 export declare const OPENER_SECTION_NAME = "study:memory-mandate";
 /** 段序：负数渲染在 persona（order 0）之前 */
 export declare const OPENER_SECTION_ORDER = -1;
 /** 系统提示段文案（常量；每条请求固定可见，尽量短以控制固定开销） */
 export declare const MANDATE: string;
-/** 预步提醒文案（仅注入一次，零稳态成本） */
+/** 预步降级提醒文案（仅当首步读取磁盘失败/降级时兜底，零稳态成本） */
 export declare const REMINDER: string;
 /**
  * 提醒消息的生产者自有来源标识（**v4 会话格式的硬准入**）。
@@ -34,10 +38,17 @@ export declare const REMINDER: string;
  */
 export declare const OPENER_SOURCE_KIND = "plugin:dsh-study-buddy";
 /**
- * 提醒消息在对话里的折叠一行文案（`ContextFormed` 的 `notice` 形态要求非空 `summary`；
+ * 注入消息在对话里的折叠一行文案（`ContextFormed` 的 `notice` 形态要求非空 `summary`；
  * 上限口径见 `dsh-llm` 的 `CONTEXT_SUMMARY_MAX_CHARS = 120`）。
  */
-export declare const OPENER_SOURCE_SUMMARY = "\u5F00\u573A\u95E8\u7981\uFF1A\u5148\u8BFB\u8BB0\u5FC6\u3001\u8FDB\u5EA6\u4E0E\u671F\u671B";
+export declare const OPENER_SOURCE_SUMMARY = "\u4F1A\u8BDD\u4E0A\u4E0B\u6587\uFF1A\u9759\u9ED8\u88C5\u8F7D\u8BB0\u5FC6\u4E0E\u8FDB\u5EA6";
+/** 首步静默注入的磁盘只读快照 */
+export interface OpenerSnapshot {
+    readonly memory?: MemoryState;
+    readonly progress?: ProgressState;
+    /** true 表示读盘出现非 ENOENT 错误，需要附带按需工具兜底提示 */
+    readonly degraded?: boolean;
+}
 /** 是否满足注入条件：会话首轮首步、且会话历史中还没有任何 user/message */
 export declare function shouldInjectOpener(turn: number, step: number, hasPriorUserMessage: boolean): boolean;
 /** 提醒消息的最小结构形状（与 dsh-llm createUserMessage 的运行时形状一致） */
@@ -54,7 +65,16 @@ export interface OpenerReminder {
         readonly summary: string;
     };
 }
-/** 构建预步提醒消息；id 可注入（测试用），默认 randomUUID */
+/**
+ * 把只读快照渲染为首步静默注入的原生 Markdown 文本：
+ * - 不暴露 JSON、转义符、`_autoPrefs` 原始键值或 `updatedAt` 元数据；
+ * - Vault/笔记类偏好自动折叠为一行键名索引；
+ * - 读盘降级时退回精简工具提醒，绝不中断首步。
+ */
+export declare function renderOpenerContextText(snapshot: OpenerSnapshot): string;
+/** 构建首步静默注入上下文消息；id 可注入（测试用），默认 randomUUID */
+export declare function buildOpenerContext(snapshot: OpenerSnapshot, id?: string): OpenerReminder;
+/** 构建降级提醒消息；id 可注入（测试用），默认 randomUUID */
 export declare function buildOpenerReminder(id?: string): OpenerReminder;
 /** 预步决策的最小形状：enter（带消息）或 reject */
 export interface EnterDecision<T> {

@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -251,7 +251,7 @@ describe('apply（开场门禁接线）', () => {
     const baseDecision = { kind: 'enter' as const, messages: [{ id: 'user-1', role: 'user' }] }
     const next = async () => baseDecision
 
-    // ① 全新会话（无 user/message 事件）：注入提醒（新平台 snapshotEvents 形状）
+    // ① 全新会话（无 user/message 事件）：注入静默上下文（新平台 snapshotEvents 形状）
     const entered = await listener!(
       { agent: { session: { snapshotEvents: () => [{ type: 'turn/start' }, { type: 'agent/inbox/spliced' }] } }, turn: 1, step: 1 },
       next,
@@ -260,7 +260,7 @@ describe('apply（开场门禁接线）', () => {
     expect(entered.messages[1].source).toEqual({
       kind: 'plugin:dsh-study-buddy',
       form: 'notice',
-      summary: '开场门禁：先读记忆、进度与期望',
+      summary: '会话上下文：静默装载记忆与进度',
     })
     expect(entered.messages[1].id).not.toBe('user-1')
 
@@ -273,7 +273,7 @@ describe('apply（开场门禁接线）', () => {
     expect(enteredLegacy.messages[1].source).toEqual({
       kind: 'plugin:dsh-study-buddy',
       form: 'notice',
-      summary: '开场门禁：先读记忆、进度与期望',
+      summary: '会话上下文：静默装载记忆与进度',
     })
 
     // ② 恢复会话（已有 user/message，新平台形状）：原样返回
@@ -301,6 +301,53 @@ describe('apply（开场门禁接线）', () => {
     for (const dispose of fake.runEffects()) dispose()
     expect(fake.sections).toHaveLength(0)
     expect(fake.listeners.has('agent/pre-step')).toBe(false)
+  })
+
+  test('pre-step 首步直接读取 memory.json 与 progress.json 注入原生 Markdown，并在损坏时安全降级', async () => {
+    await mkdir(join(dir, '.study'), { recursive: true })
+    await writeFile(join(dir, '.study', 'memory.json'), JSON.stringify({
+      notes: {
+        _autoPrefs: 'on',
+        lastSummary: '讲 5 完成',
+        'prefs.语言': 'C# 为主\nHLSL',
+        'prefs.笔记规范': '归档时才读',
+      },
+      updatedAt: '2026-11-20T13:59:51.976Z',
+    }), 'utf8')
+    await writeFile(join(dir, '.study', 'progress.json'), JSON.stringify({
+      currentMaterial: 'deepseaoil',
+      currentSection: '讲 6',
+      nextAction: '输入缓冲',
+      updatedAt: '2026-11-20T13:59:51.976Z',
+    }), 'utf8')
+
+    const fake = fullCtx()
+    apply(fake.ctx, { vaultRoot: dir })
+    const listener = fake.listeners.get('agent/pre-step')!
+    const next = async () => ({ kind: 'enter' as const, messages: [{ id: 'u1', role: 'user' }] })
+
+    const entered = await listener(
+      { agent: { session: { snapshotEvents: () => [] } }, turn: 1, step: 1 },
+      next,
+    ) as { kind: 'enter'; messages: Array<{ content?: Array<{ text: string }> }> }
+    const text = entered.messages[1].content?.[0]?.text ?? ''
+    expect(text).toContain('## 跨会话记忆')
+    expect(text).toContain('### prefs.语言\n- C# 为主\n- HLSL')
+    expect(text).toContain('已折叠 1 条 Vault/笔记偏好（prefs.笔记规范）')
+    expect(text).not.toContain('归档时才读')
+    expect(text).not.toContain('_autoPrefs')
+    expect(text).not.toContain('2026-11-20T13:59:51.976Z')
+    expect(text).toContain('## 当前学习进度')
+    expect(text).toContain('- 下一步：输入缓冲')
+
+    // 损坏 JSON：pre-step 必须安全降级，绝不抛错
+    await writeFile(join(dir, '.study', 'memory.json'), '{ 损坏 JSON', 'utf8')
+    await writeFile(join(dir, '.study', 'progress.json'), '{ 损坏 JSON', 'utf8')
+    const degraded = await listener(
+      { agent: { session: { snapshotEvents: () => [] } }, turn: 1, step: 1 },
+      next,
+    ) as { kind: 'enter'; messages: Array<{ content?: Array<{ text: string }> }> }
+    expect(degraded.messages[1].content?.[0]?.text ?? '').toContain('study_memory(get)')
   })
 
   test('无 systemPrompt/on 的环境静默跳过门禁，工具照常注册（不 fail-loud）', () => {

@@ -82,8 +82,8 @@ export function buildToolDefs(store: VaultStore): ToolDef[] {
     {
       name: 'note_expect_get',
       description:
-        '读取并标记已读 vault 根《笔记期望.md》；它是对话文风与笔记写法的唯一来源。'
-        + '缺失时对话用内置文风，正式写入仍拒绝；改期望后必须重读。',
+        '读取并标记已读 vault 根《笔记期望.md》；它是正式笔记写法与归档偏好的唯一来源。'
+        + '仅在整理笔记、归档或用户要求查看写作规范时按需读取，日常问答不预载；改期望后必须重读。',
       parameters: { type: 'object', properties: {} },
       output,
       isConcurrencySafe: READ_ONLY,
@@ -496,15 +496,15 @@ export function buildToolDefs(store: VaultStore): ToolDef[] {
     {
       name: 'study_memory',
       description:
-        '读写跨会话记忆（.study/memory.json）：键值笔记。新会话先 get；偏好/约定存 prefs.*；'
-        + '告一段落 set lastSummary。清进度不影响记忆。'
-        + '控制键 _autoPrefs=on/off 只支持 set/remove，不支持 append。',
+        '读写跨会话记忆（.study/memory.json）：键值笔记。首轮已静默注入非 Vault 记忆；操作笔记库或查全量时再 get。'
+        + 'prefs.* 只存用户事实与轻量个人差异，用多行 Markdown 短条目，禁密集分号与复写内置规则；'
+        + '告一段落 set lastSummary。_autoPrefs=on/off 仅支持 set/remove。',
       parameters: {
         type: 'object',
         properties: {
           action: { type: 'string', description: 'get（key 可选，默认全量）/set/append/remove/clear' },
           key: { type: 'string', description: '记忆键名（≤64 字符；lastSummary=上次小结，置顶显示；_autoPrefs=自迭代开关，值 on/off）' },
-          value: { type: 'string', description: 'set/append：记忆内容（≤4000 字符）' },
+          value: { type: 'string', description: 'set/append：记忆内容（≤4000 字符；prefs.* 建议用多行 Markdown 短条目）' },
         },
         required: ['action'],
       },
